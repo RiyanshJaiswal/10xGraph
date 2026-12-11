@@ -1,0 +1,45 @@
+name: Evaluation report filename regression
+on:
+  push:
+    branches: [test/evaluation-report-filenames]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: e2aa6194c01ad4e13862ef40df56f5c7c9b0b500
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39
+        with:
+          version: latest
+      - uses: actions/setup-python@7f4fc3e22c37d6ff65e88745f38bd3157c663f7c
+        with:
+          python-version: '3.13'
+      - run: uv sync --dev
+      - name: Reproduce original overwrite bug using new regression tests
+        shell: bash
+        run: |
+          git show HEAD^:tenxgraph/qa/evaluation/reporters/manager.py > tenxgraph/qa/evaluation/reporters/manager.py
+          set +e
+          uv run pytest tests/evaluation/test_reporter_manager.py -k 'timestamped_reports_do_not_overwrite_other_runs' --no-cov -q > "$RUNNER_TEMP/before.txt" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/before.txt"
+          git restore tenxgraph/qa/evaluation/reporters/manager.py
+          test "$rc" = 1
+          grep -q '2 failed' "$RUNNER_TEMP/before.txt"
+      - name: Verify corrected reporters
+        run: uv run pytest tests/evaluation/test_reporter_manager.py tests/evaluation/test_html_reporter.py --no-cov
+      - name: Check patch
+        run: git diff --check HEAD^ HEAD
+      - name: Required pre-commit checks
+        run: uv run pre-commit run --all-files
+      - name: Required full test suite
+        run: uv run pytest --cov --cov-branch
+      - name: Build distributions
+        run: uv build
