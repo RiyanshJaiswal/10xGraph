@@ -1,0 +1,45 @@
+name: Evaluation parallel configuration verification
+on:
+  push:
+    branches: [test/evaluation-parallel-config]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 7b5e6f0114a940464431478a1d1ceb2a095c543f
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39
+        with:
+          version: latest
+      - uses: actions/setup-python@7f4fc3e22c37d6ff65e88745f38bd3157c663f7c
+        with:
+          python-version: '3.13'
+      - run: uv sync --dev
+      - name: Reproduce configuration bug using new regression tests
+        shell: bash
+        run: |
+          git show HEAD^:tenxgraph/qa/evaluation/evaluator.py > tenxgraph/qa/evaluation/evaluator.py
+          set +e
+          uv run pytest tests/evaluation/test_evaluator_extra.py -k 'test_evaluate_resolves_parallel_config_and_overrides' --no-cov -q > "$RUNNER_TEMP/before.txt" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/before.txt"
+          git restore tenxgraph/qa/evaluation/evaluator.py
+          test "$rc" = 1
+          grep -q '4 failed' "$RUNNER_TEMP/before.txt"
+      - name: Verify evaluator tests
+        run: uv run pytest tests/evaluation/test_evaluator_extra.py tests/evaluation/test_phase3_evaluator.py --no-cov
+      - name: Check patch
+        run: git diff --check HEAD^ HEAD
+      - name: Required pre-commit checks
+        run: uv run pre-commit run --all-files
+      - name: Required full test suite
+        run: uv run pytest --cov --cov-branch
+      - name: Build distributions
+        run: uv build
